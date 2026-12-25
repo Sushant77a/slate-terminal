@@ -25,6 +25,22 @@ The installer adds Slate to your application menu and installs icons for your ac
 
 On other Linux distributions, install GTK 4, libadwaita, PyGObject and the GTK 4 VTE bindings (`Vte-3.91`) using your package manager, then run `./slate`. Fedora is the tested distribution.
 
+## Install the Fedora release
+
+The first app release targets Fedora 44. Download and extract the release archive into a folder you plan to keep, then run the installer from that folder. The installer adds Slate to your application menu and fetches VTE runtime packages into the app folder if Fedora's system VTE is not available.
+
+```sh
+mkdir -p ~/Applications/slate-terminal
+tar -xzf ~/Downloads/Slate-Terminal-0.1.0-Fedora.tar.gz \
+  -C ~/Applications/slate-terminal --strip-components=1
+cd ~/Applications/slate-terminal
+./install.sh
+```
+
+Download: [Slate Terminal 0.1.0 for Fedora](https://github.com/Sushant77a/slate-terminal/releases/download/v0.1.0/Slate-Terminal-0.1.0-Fedora.tar.gz).
+
+Keep the extracted folder in place because the application menu entry launches Slate from it. Windows and macOS packages are not part of this release.
+
 **Windows and macOS** with Node.js 22.12 or later and npm
 
 ```sh
