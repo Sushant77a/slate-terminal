@@ -65,3 +65,7 @@ window.slate, .slate toolbarview, .slate tabview {
     border-radius: 8px;
 }
 .slate .find entry:focus-within { outline-color: #85e6ce; }
+
+.slate .pane { border: 1px solid #343d54; }
+.slate .pane.focused { border-color: #85e6ce; }
+.slate .pane:only-child { border-color: transparent; }

@@ -43,8 +43,10 @@ def button(icon, tooltip, callback):
 
 
 class Session(Gtk.Box):
-    def __init__(self, window, directory):
+    def __init__(self, tab, directory):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
+        self.tab = tab
+        window = tab.window
         self.window = window
         self.directory = directory
         self.pid = None
@@ -79,9 +81,8 @@ class Session(Gtk.Box):
         self.append(term)
         self.append(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL,
                                   adjustment=term.get_vadjustment()))
-        self.page = window.tabs.append(self)
-        self.page.set_icon(Gio.ThemedIcon.new("utilities-terminal-symbolic"))
-        self.update_title()
+        term.connect("notify::has-focus", self.focus_changed)
+        self.add_css_class("pane")
         self.cancellable = Gio.Cancellable()
         shell = os.environ.get("SHELL") or "/bin/bash"
         term.spawn_async(Vte.PtyFlags.DEFAULT, str(directory), [shell], None,
@@ -110,11 +111,17 @@ class Session(Gtk.Box):
                 pass
         return self.directory
 
+    def focus_changed(self, term, _):
+        if term.has_focus():
+            self.tab.activate_pane(self)
+
     def update_title(self, *_):
+        if self.tab.active is not self:
+            return
         path = self.cwd()
         title = "~" if path == Path.home() else path.name or "/"
-        self.page.set_title(title)
-        self.page.set_tooltip(str(path))
+        self.tab.page.set_title(title)
+        self.tab.page.set_tooltip(str(path))
 
     def busy(self):
         if not self.pid:
@@ -124,10 +131,77 @@ class Session(Gtk.Box):
         except (AttributeError, OSError):
             return False
 
+    def dispose_session(self):
+        self.cancellable.cancel()
+        self.menu.unparent()
+        if self.pid and self.terminal.get_pty():
+            self.terminal.get_pty().close()
+
     def exited(self, term, status):
         self.pid = None
         if self.get_parent():
+            self.tab.remove_pane(self)
+
+
+class TerminalTab(Gtk.Grid):
+    def __init__(self, window, directory):
+        super().__init__(column_homogeneous=True, row_homogeneous=True,
+                         column_spacing=2, row_spacing=2)
+        self.window = window
+        self.panes = []
+        self.active = None
+        self.page = window.tabs.append(self)
+        self.add_pane(directory)
+
+    def cwd(self):
+        return self.active.cwd()
+
+    def busy(self):
+        return any(pane.busy() for pane in self.panes)
+
+    def add_pane(self, directory):
+        if len(self.panes) >= 4:
+            return
+        pane = Session(self, directory)
+        self.panes.append(pane)
+        self.layout_panes()
+        self.activate_pane(pane)
+        pane.terminal.grab_focus()
+
+    def layout_panes(self):
+        for pane in self.panes:
+            if pane.get_parent():
+                self.remove(pane)
+        count = len(self.panes)
+        for index, pane in enumerate(self.panes):
+            span = 2 if count == 3 and index == 2 else 1
+            self.attach(pane, index % 2, index // 2, span, 1)
+
+    def activate_pane(self, pane):
+        if self.active is pane:
+            return
+        if self.active:
+            self.active.remove_css_class("focused")
+        self.active = pane
+        pane.add_css_class("focused")
+        pane.update_title()
+        self.window.update_split()
+
+    def remove_pane(self, pane):
+        if pane not in self.panes:
+            return
+        if len(self.panes) == 1:
             self.window.tabs.close_page(self.page)
+            return
+        previous = self.active
+        self.panes.remove(pane)
+        self.remove(pane)
+        pane.dispose_session()
+        self.layout_panes()
+        self.activate_pane(previous if previous in self.panes else self.panes[-1])
+        if self.window.tabs.get_selected_page() == self.page:
+            self.active.terminal.grab_focus()
+        self.window.update_split()
 
 
 class SavedFolders(Gtk.MenuButton):
@@ -251,6 +325,10 @@ class TerminalWindow(Adw.ApplicationWindow):
         bar.append(add)
         self.saved_folders = SavedFolders(self)
         bar.append(self.saved_folders)
+        self.split_button = Gtk.Button(label="Split", tooltip_text="Split pane (Ctrl+Shift+D)",
+                                       focus_on_click=False, valign=Gtk.Align.CENTER)
+        self.split_button.connect("clicked", lambda _: self.split())
+        bar.append(self.split_button)
         header.append(bar)
         self.overview = Adw.TabOverview(view=self.tabs, child=toolbar)
         self.set_content(self.overview)
@@ -274,10 +352,13 @@ class TerminalWindow(Adw.ApplicationWindow):
         toolbar.set_content(self.tabs)
 
         shortcuts = {
+            "split": (self.split, "<Ctrl><Shift>d"),
+            "close-pane": (self.close_pane, "<Ctrl><Shift>w"),
+            "next-pane": (self.next_pane, "<Ctrl><Shift>p"),
             "overview": (self.toggle_overview, "<Ctrl><Shift>l"),
             "new-tab": (self.new_tab, "<Ctrl><Shift>t"),
             "folders": (self.saved_folders.popup, "<Ctrl><Shift>o"),
-            "close-tab": (lambda: self.tabs.close_page(self.tabs.get_selected_page()), "<Ctrl><Shift>w"),
+
             "copy": (lambda: self.term.copy_clipboard_format(Vte.Format.TEXT), "<Ctrl><Shift>c"),
             "paste": (lambda: self.term.paste_clipboard(), "<Ctrl><Shift>v"),
             "select-all": (lambda: self.term.select_all(), "<Ctrl><Shift>a"),
@@ -299,7 +380,29 @@ class TerminalWindow(Adw.ApplicationWindow):
 
     @property
     def term(self):
-        return self.tabs.get_selected_page().get_child().terminal
+        return self.tabs.get_selected_page().get_child().active.terminal
+
+    def update_split(self):
+        page = self.tabs.get_selected_page()
+        if page:
+            self.split_button.set_sensitive(len(page.get_child().panes) < 4)
+
+    def split(self):
+        tab = self.tabs.get_selected_page().get_child()
+        tab.add_pane(tab.cwd())
+
+    def next_pane(self):
+        tab = self.tabs.get_selected_page().get_child()
+        index = tab.panes.index(tab.active)
+        tab.panes[(index + 1) % len(tab.panes)].terminal.grab_focus()
+
+    def close_pane(self):
+        tab = self.tabs.get_selected_page().get_child()
+        pane = tab.active
+        if pane.busy():
+            self.confirm(lambda accepted: tab.remove_pane(pane) if accepted else None)
+        else:
+            tab.remove_pane(pane)
 
     def sessions(self):
         for position in range(self.tabs.get_n_pages()):
@@ -324,9 +427,9 @@ class TerminalWindow(Adw.ApplicationWindow):
     def new_tab(self, directory=None):
         if directory is None:
             directory = self.tabs.get_selected_page().get_child().cwd()
-        session = Session(self, directory)
+        session = TerminalTab(self, directory)
         self.tabs.set_selected_page(session.page)
-        session.terminal.grab_focus()
+        session.active.terminal.grab_focus()
         return session.page
 
     def toggle_overview(self):
@@ -362,13 +465,15 @@ class TerminalWindow(Adw.ApplicationWindow):
                 session.tab_button.remove_css_class("active")
         self.find.set_visible(False)
         self.query.set_text("")
-        self.term.grab_focus()
+        self.update_split()
+        if self.tabs.get_selected_page().get_child().active:
+            self.term.grab_focus()
 
     def detached(self, tabs, page, position):
         session = page.get_child()
         self.strip.remove(session.tab_button.get_parent())
-        session.cancellable.cancel()
-        session.menu.unparent()
+        for pane in session.panes:
+            pane.dispose_session()
         if not tabs.get_n_pages():
             self.close()
 
@@ -404,7 +509,8 @@ class TerminalWindow(Adw.ApplicationWindow):
     def zoom(self, delta):
         self.scale = min(2.5, max(0.6, round(self.scale + delta, 1))) if delta else 1.0
         for session in self.sessions():
-            session.terminal.set_font_scale(self.scale)
+            for pane in session.panes:
+                pane.terminal.set_font_scale(self.scale)
 
     def toggle_fullscreen(self):
         self.unfullscreen() if self.is_fullscreen() else self.fullscreen()
