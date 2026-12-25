@@ -2,6 +2,16 @@
 
 Slate is a desktop terminal with tabs, saved folders and up to four independent shells per tab. It uses GTK and VTE on Linux and Electron, xterm.js and node-pty on Windows and macOS.
 
+## Screenshots
+
+**Four shells in one tab**
+
+![Slate on Fedora with four independent terminals in a two-by-two grid](docs/split-panes.png)
+
+**Search terminal output**
+
+![Slate highlighting a match for Build in the terminal output](docs/search.png)
+
 ## Run from source
 
 **Fedora 44** with Python 3, GTK 4, libadwaita and PyGObject
