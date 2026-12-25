@@ -120,7 +120,7 @@ class Session(Gtk.Box):
             return
         path = self.cwd()
         title = "~" if path == Path.home() else path.name or "/"
-        self.tab.page.set_title(title)
+        self.tab.page.set_title(self.tab.custom_title or title)
         self.tab.page.set_tooltip(str(path))
 
     def busy(self):
@@ -148,6 +148,7 @@ class TerminalTab(Gtk.Grid):
         super().__init__(column_homogeneous=True, row_homogeneous=True,
                          column_spacing=2, row_spacing=2)
         self.window = window
+        self.custom_title = ""
         self.panes = []
         self.active = None
         self.page = window.tabs.append(self)
@@ -339,6 +340,11 @@ class TerminalWindow(Adw.ApplicationWindow):
         header.append(button("zoom-out-symbolic", "Zoom out (Ctrl+-)", lambda: self.zoom(-0.1)))
 
         header.append(Gtk.WindowControls(side=Gtk.PackType.END))
+        control = bar.get_next_sibling()
+        while control:
+            control.set_valign(Gtk.Align.START)
+            control.set_margin_top(6)
+            control = control.get_next_sibling()
         self.find = Gtk.Box(spacing=6, visible=False)
         self.find.add_css_class("find")
         self.query = Gtk.Entry(hexpand=True, placeholder_text="Find in terminal")
@@ -352,6 +358,7 @@ class TerminalWindow(Adw.ApplicationWindow):
         toolbar.set_content(self.tabs)
 
         shortcuts = {
+            "rename": (self.rename_tab, "F2"),
             "split": (self.split, "<Ctrl><Shift>d"),
             "close-pane": (self.close_pane, "<Ctrl><Shift>w"),
             "next-pane": (self.next_pane, "<Ctrl><Shift>p"),
@@ -435,6 +442,25 @@ class TerminalWindow(Adw.ApplicationWindow):
     def toggle_overview(self):
         self.overview.set_open(not self.overview.get_open())
 
+    def rename_tab(self):
+        tab = self.tabs.get_selected_page().get_child()
+        dialog = Adw.AlertDialog(heading="Rename tab", body="Leave blank to use the folder name.")
+        entry = Gtk.Entry(text=tab.custom_title, activates_default=True, max_length=80)
+        dialog.set_extra_child(entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("save", "Save")
+        dialog.set_default_response("save")
+        dialog.set_close_response("cancel")
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+
+        def finish(source, result):
+            if source.choose_finish(result) == "save":
+                tab.custom_title = entry.get_text().strip()
+                tab.active.update_title()
+
+        dialog.choose(self, None, finish)
+        entry.grab_focus()
+
     def add_tab_button(self, tabs, page, position):
         row = Gtk.Box(spacing=2)
         row.add_css_class("terminal-tab")
@@ -443,6 +469,17 @@ class TerminalWindow(Adw.ApplicationWindow):
         page.bind_property("tooltip", row, "tooltip-text", GObject.BindingFlags.SYNC_CREATE)
         select = Gtk.Button(child=label, hexpand=True, focus_on_click=False)
         select.connect("clicked", lambda _: tabs.set_selected_page(page))
+        rename = Gtk.GestureClick(button=1)
+        rename.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def on_double_click(gesture, count, x, y):
+            if count == 2:
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                tabs.set_selected_page(page)
+                self.rename_tab()
+
+        rename.connect("pressed", on_double_click)
+        select.add_controller(rename)
         row.append(select)
         row.append(button("window-close-symbolic", "Close tab", lambda: tabs.close_page(page)))
         page.get_child().tab_button = row
