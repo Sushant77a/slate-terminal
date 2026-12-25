@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -eu
+root=$(cd -- "$(dirname -- "$0")" && pwd)
+lib="$root/.runtime/usr/lib64"
+if [[ -f "$lib/libvte-2.91-gtk4.so.0" ]]; then
+    export LD_LIBRARY_PATH="$lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export GI_TYPELIB_PATH="$lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+fi
+exec /usr/bin/python3 "$root/slate.py" "$@"
