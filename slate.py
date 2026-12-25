@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import gi
-from gi.repository import GLib
+from gi.repository import GLib, GObject
 
 APP_ID = "local.slate.Terminal"
 # GTK reads the program name when it initializes the X11 window class.
@@ -230,32 +230,37 @@ class TerminalWindow(Adw.ApplicationWindow):
         self.tabs.connect("notify::selected-page", self.switched)
         self.tabs.connect("close-page", self.close_page)
         self.tabs.connect("page-detached", self.detached)
+        self.tabs.connect("page-attached", self.add_tab_button)
+        self.tabs.connect("page-reordered", self.reorder_tab)
         self.connect("close-request", self.close_window)
         self.confirmed_close = False
 
         toolbar = Adw.ToolbarView()
-        self.set_content(toolbar)
-        header = Adw.HeaderBar()
-        header.set_show_start_title_buttons(False)
-        toolbar.add_top_bar(header)
-        strip = Adw.TabBar(view=self.tabs, autohide=False, expand_tabs=True)
-        strip.set_size_request(220, -1)
-        self.tabs.connect("notify::n-pages", lambda tabs, _: strip.set_size_request(
-            min(660, 220 * tabs.get_n_pages()), -1))
-        strip.add_css_class("tabs")
-        bar = Gtk.Box(spacing=6, halign=Gtk.Align.START)
-        bar.append(strip)
+        header = Gtk.Box(spacing=6)
+        header.add_css_class("terminal-header")
+        handle = Gtk.WindowHandle(child=header)
+        toolbar.add_top_bar(handle)
+        self.strip = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                 max_children_per_line=8, column_spacing=4, row_spacing=4,
+                                 hexpand=True, valign=Gtk.Align.CENTER)
+        self.strip.add_css_class("tabs")
+        header.append(self.strip)
+        bar = Gtk.Box(spacing=6, valign=Gtk.Align.START, margin_top=6)
         add = button("list-add-symbolic", "New tab (Ctrl+Shift+T)", self.new_tab)
         add.add_css_class("add")
         bar.append(add)
         self.saved_folders = SavedFolders(self)
         bar.append(self.saved_folders)
-        header.set_title_widget(Gtk.Box())
-        header.pack_start(bar)
-        header.pack_end(button("edit-find-symbolic", "Find (Ctrl+Shift+F)", self.toggle_find))
-        header.pack_end(button("zoom-in-symbolic", "Zoom in (Ctrl++)", lambda: self.zoom(0.1)))
-        header.pack_end(button("zoom-out-symbolic", "Zoom out (Ctrl+-)", lambda: self.zoom(-0.1)))
+        header.append(bar)
+        self.overview = Adw.TabOverview(view=self.tabs, child=toolbar)
+        self.set_content(self.overview)
+        self.overview.connect("create-tab", lambda _: self.new_tab())
+        header.append(button("view-grid-symbolic", "All tabs (Ctrl+Shift+L)", self.toggle_overview))
+        header.append(button("edit-find-symbolic", "Find (Ctrl+Shift+F)", self.toggle_find))
+        header.append(button("zoom-in-symbolic", "Zoom in (Ctrl++)", lambda: self.zoom(0.1)))
+        header.append(button("zoom-out-symbolic", "Zoom out (Ctrl+-)", lambda: self.zoom(-0.1)))
 
+        header.append(Gtk.WindowControls(side=Gtk.PackType.END))
         self.find = Gtk.Box(spacing=6, visible=False)
         self.find.add_css_class("find")
         self.query = Gtk.Entry(hexpand=True, placeholder_text="Find in terminal")
@@ -269,6 +274,7 @@ class TerminalWindow(Adw.ApplicationWindow):
         toolbar.set_content(self.tabs)
 
         shortcuts = {
+            "overview": (self.toggle_overview, "<Ctrl><Shift>l"),
             "new-tab": (self.new_tab, "<Ctrl><Shift>t"),
             "folders": (self.saved_folders.popup, "<Ctrl><Shift>o"),
             "close-tab": (lambda: self.tabs.close_page(self.tabs.get_selected_page()), "<Ctrl><Shift>w"),
@@ -321,16 +327,46 @@ class TerminalWindow(Adw.ApplicationWindow):
         session = Session(self, directory)
         self.tabs.set_selected_page(session.page)
         session.terminal.grab_focus()
+        return session.page
+
+    def toggle_overview(self):
+        self.overview.set_open(not self.overview.get_open())
+
+    def add_tab_button(self, tabs, page, position):
+        row = Gtk.Box(spacing=2)
+        row.add_css_class("terminal-tab")
+        label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, width_chars=5)
+        page.bind_property("title", label, "label", GObject.BindingFlags.SYNC_CREATE)
+        page.bind_property("tooltip", row, "tooltip-text", GObject.BindingFlags.SYNC_CREATE)
+        select = Gtk.Button(child=label, hexpand=True, focus_on_click=False)
+        select.connect("clicked", lambda _: tabs.set_selected_page(page))
+        row.append(select)
+        row.append(button("window-close-symbolic", "Close tab", lambda: tabs.close_page(page)))
+        page.get_child().tab_button = row
+        self.strip.insert(row, position)
+        if page == tabs.get_selected_page():
+            row.add_css_class("active")
+
+    def reorder_tab(self, tabs, page, position):
+        row = page.get_child().tab_button
+        self.strip.remove(row.get_parent())
+        self.strip.insert(row, position)
 
     def switched(self, *_):
         if not self.tabs.get_selected_page():
             return
+        for session in self.sessions():
+            if session == self.tabs.get_selected_page().get_child():
+                session.tab_button.add_css_class("active")
+            else:
+                session.tab_button.remove_css_class("active")
         self.find.set_visible(False)
         self.query.set_text("")
         self.term.grab_focus()
 
     def detached(self, tabs, page, position):
         session = page.get_child()
+        self.strip.remove(session.tab_button.get_parent())
         session.cancellable.cancel()
         session.menu.unparent()
         if not tabs.get_n_pages():
