@@ -2,6 +2,7 @@
   "name": "slate-terminal",
   "productName": "Slate Terminal",
   "version": "0.1.0",
+  "license": "CC0-1.0",
   "description": "A tabbed desktop terminal with saved folders",
   "main": "main.js",
   "private": true,

@@ -15,6 +15,9 @@ const staging = await mkdtemp(path.join(tmpdir(), "slate-package-"));
 try {
   for (const name of ["package.json","package-lock.json","main.js","preload.js","shell.js","folders.js","index.html","renderer.js","terminal.css","slate.png"]) await cp(name,path.join(staging,name));
   execFileSync("npm",["ci","--omit=dev","--os="+platform,"--cpu="+arch,"--no-audit","--no-fund"],{cwd:staging,stdio:"inherit"});
+  for (const notice of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) {
+    await cp(path.join("..", notice), path.join(staging, notice));
+  }
   const logo=await readFile("../slate-logo.png");
   const icon=platform==="win32"?icons.createICO(logo,icons.BICUBIC,0,false,true):icons.createICNS(logo,icons.BICUBIC,0);
   const iconPath=path.join(staging,platform==="win32"?"icon.ico":"icon.icns");
