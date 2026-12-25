@@ -37,7 +37,7 @@ cd ~/Applications/slate-terminal
 ./install.sh
 ```
 
-Download: [Slate Terminal 0.1.0 for Fedora](https://github.com/Sushant77a/slate-terminal/releases/download/v0.1.0/Slate-Terminal-0.1.0-Fedora.tar.gz).
+Download: [Slate Terminal releases](https://github.com/Sushant77a/slate-terminal/releases).
 
 Keep the extracted folder in place because the application menu entry launches Slate from it. Windows and macOS packages are not part of this release.
 
