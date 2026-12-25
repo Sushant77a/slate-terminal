@@ -1,0 +1,257 @@
+--- a/apps/bterm/main.blood
++++ b/apps/bterm/main.blood
+@@ -4187,13 +4187,23 @@
+     mux: view BtMux,
+     now_ns: u64,
+ ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
++    let cwd = bt_focused_cwd(app, win_id)
++    bt_open_folder(mut app, win_id, cwd, mux, now_ns)
++}
++
++priv fn bt_open_folder(
++    mut app: BtApp,
++    win_id: u64,
++    cwd: str,
++    mux: view BtMux,
++    now_ns: u64,
++) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+-    let cwd: str = bt_focused_cwd(app, win_id)
+     let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return }
+     let bounds: LyRect = bt_ws_bounds(app.wins[wi].model)
+     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+     let size: vt.GridSize = metrics.grid_for(bounds.w, bounds.h)
+-    if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, mux, now_ns) {
++    if !bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", false, mux, now_ns) {
+         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
+             let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
+         }
+@@ -4487,6 +4497,43 @@
+     now_ns: u64,
+ ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+     match msg {
++        .SlateSplit => bt_exec_action(mut app, win_id, BtAction.SplitRight, mux, now_ns),
++        .SlateFind => bt_exec_action(mut app, win_id, BtAction.OpenFind, mux, now_ns),
++        .ShowFolders | .SaveFolder | .RemoveFolder(_) | .OpenFolder(_) => {
++            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
++            let path = app.wins[wi].model.config_path.clone()
++            path.push(".folders")
++            let raw = match cio_read_text_bounded(path, "Saved folders: ") {
++                .Ok(text) => move text,
++                _ => "",
++            }
++            let paths = std.text.lines(raw)
++            if msg is .OpenFolder(idx) {
++                if idx >= paths.len() { return }
++                let cwd = paths[idx].clone()
++                app.wins[wi].model.overlay = BtOverlay.None
++                bt_open_folder(mut app, win_id, cwd, mux, now_ns)
++                return
++            }
++            if msg is .SaveFolder || msg is .RemoveFolder(_) {
++                let cwd = bt_focused_cwd(app, win_id)
++                let text = ""
++                let exists = false
++                let i: u64 = 0u64
++                while i < paths.len() {
++                    if paths[i] == cwd { exists = true }
++                    if msg != BtMsg.RemoveFolder(i) { text.push(paths[i]); text.push("\n") }
++                    i += 1u64
++                }
++                if msg is .SaveFolder && !exists && !cwd.is_empty() { text.push(cwd); text.push("\n") }
++                try { std.sys.write_text(path, text)? } catch {
++                    std.sys.IoError { .. } => { bt_set_toast(mut app, win_id, "Could not save folders", now_ns); return },
++                }
++                paths = std.text.lines(text)
++            }
++            app.wins[wi].model.overlay = BtOverlay.Folders { paths: move paths }
++            app.wins[wi].model.dirty = true
++        }
+         .Noop => {}
+         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
+         .CloseTab(idx) => bt_request_close_tab(mut app, win_id, idx, mux, now_ns),
+@@ -5096,7 +5143,7 @@
+             if no_chord && ev.a == ui.engine.HOST_KEY_SPACE {
+                 bt_palette_append(mut app.wins[wi], " ")
+             }
+-        } else if app.wins[wi].model.overlay is BtOverlay.Settings { .. } {
++        } else if app.wins[wi].model.overlay is BtOverlay.Settings { .. } || app.wins[wi].model.overlay is BtOverlay.Folders { .. } {
+             if ev.a == ui.engine.HOST_KEY_ESCAPE {
+                 app.wins[wi].model.overlay = BtOverlay.None
+                 app.wins[wi].model.dirty = true
+--- a/apps/bterm/chrome.blood
++++ b/apps/bterm/chrome.blood
+@@ -3,7 +3,7 @@
+ /// Kept free of `WindowHost` and I/O calls so all UI state stays declarative over `ui.View<BtMsg>`.
+ namespace bterm
+ 
+-priv const BT_TABBAR_H_PT: f32 = 52.0
++priv const BT_TABBAR_H_PT: f32 = 50.0
+ priv const BT_DIVIDER_PT: f32 = 1.0
+ priv const BT_DIVIDER_HIT_SLOP_PT: f32 = 3.0
+ 
+@@ -90,6 +90,7 @@
+ 
+ @derive(Eq, Show)
+ priv enum BtOverlay {
++    Folders { paths: Vec<str> },
+     None,
+     Palette { query: str, selected: u64 },
+     Settings { tab: BtSettingsTab },
+@@ -98,6 +99,12 @@
+ 
+ @derive(Copy, Eq, Show)
+ priv enum BtMsg {
++    ShowFolders,
++    SlateSplit,
++    SlateFind,
++    SaveFolder,
++    OpenFolder(u64),
++    RemoveFolder(u64),
+     Noop,
+     SelectTab(u64),
+     CloseTab(u64),
+@@ -211,10 +218,8 @@
+ priv fn bt_chrome_bar_height(m: BtWinModel) -> f32 {
+     if m.is_quick {
+         if m.ws.tabs.len() > 1u64 { CH_QUICK_TABBAR_H_PT } else { 0.0 }
+-    } else if m.top_inset > 0.0 || m.ws.tabs.len() > 1u64 {
+-        BT_TABBAR_H_PT
+     } else {
+-        0.0
++        BT_TABBAR_H_PT
+     }
+ }
+ 
+@@ -347,6 +352,10 @@
+         if !custom.is_empty() { return ch_truncate_utf8(custom, CH_TAB_LABEL_CHARS) }
+     }
+     if bt_find_pane_idx(m.panes.view_of(), tab.focused) is .Some(pi) {
++        let folder = m.panes[pi].cwd
++        if folder == m.home { return "~" }
++        let name = std.path.file_name(folder) ?? ""
++        if !name.is_empty() { return ch_truncate_utf8(name, CH_TAB_LABEL_CHARS) }
+         let title = ch_sanitize_title(m.panes[pi].title)
+         if !title.is_empty() && title != dm_DEFAULT_TITLE {
+             return ch_truncate_utf8(title, CH_TAB_LABEL_CHARS)
+@@ -860,45 +869,35 @@
+ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
+     let pill_height: f32 = if m.is_quick { 24.0 } else { 30.0 }
+     let compact = width_known(m) && m.win_w < BAR_COMPACT_WIDTH_PT
+-    let buttons: f32 = if compact { 1.0 } else { 3.0 }
+     BarMetrics {
+         left_padding: if m.top_inset > 0.0 && !m.is_quick { TRAFFIC_LIGHT_PADDING_PT } else { CH_BAR_PAD_PT },
+         pill_height,
+         track_height: pill_height + 2.0 * TRACK_PADDING_PT,
+-        actions_width: pill_height * buttons + 2.0 * TRACK_PADDING_PT,
++        actions_width: if compact { 134.0 } else { 260.0 },
+         compact,
+     }
+ }
+ 
+ priv fn action_cluster_style(pal: ChPalette) -> ui.Style {
+-    let ground = bar_ground(pal, 0.72)
+-    if pal.is_dark {
+-        return ui.Style {
+-            corners: .Capsule, glass: .Pill,
+-            bg: .Some(ui.Color.over_srgb(ground, ch_white(1.0), 0.085)),
+-            border: .Some(ch_white(0.11)),
+-            glass_rim: .Some(ui.GlassRim {
+-                width: 0.7, glow_spread: 8.0, glow: 0.024, prism: 0.06, sheen: 0.0, corner: 0.0, wash: 0.012,
+-            }),
+-        }
+-    }
+-    ui.Style {
+-        corners: .Capsule,
+-        bg: .Some(ui.Color.over_srgb(ground, ch_white(1.0), 0.78)),
+-        border: .Some(shade(0.13)), border_w: 0.5,
+-        shadow_blur: 6.0, shadow_dy: 1.5, shadow_alpha: 0.12,
+-    }
++    ui.Style { bg: .Some(ui.Color.clear()) }
+ }
+ 
+ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetrics) {
+     v.row("bt_bar_actions", ui.Box {
+         w: .Fixed { pt: bar.actions_width }, h: .Fixed { pt: bar.track_height }, align: .Center,
+-        pad: ui.Insets.all(TRACK_PADDING_PT), style: v.style(action_cluster_style(pal)),
++        gap: 5.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 },
++        style: v.style(action_cluster_style(pal)),
+     }) { mut v =>
+-        ch_bar_button(mut v, "new_tab", pal, "plus", "New Tab", .NewTab, bar.pill_height, 13.0)
++        let normal = ch_confirm_button(mut v, pal, false)
++        let mint = v.style(ui.Style {
++            bg: .Some(ui.Color.from_rgb(0x85e6ce, 1.0)), color: .Some(ui.Color.from_rgb(0x102a28, 1.0)),
++            font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), corners: .Capsule,
++        })
++        v.button_box("new_tab", "+", .Fixed { pt: 34.0 }, .Fill, mint, BtMsg.NewTab)
++        v.button_box("folders", "Folders", .Fixed { pt: 74.0 }, .Fill, normal, BtMsg.ShowFolders)
+         if !bar.compact {
+-            ch_bar_button(mut v, "command_palette", pal, "command", "Command Palette", .OpenPalette, bar.pill_height, 13.0)
+-            ch_bar_button(mut v, "open_settings", pal, "gearshape", "Open Settings", .OpenSettings, bar.pill_height, 14.0)
++            v.button_box("split", "Split", .Fixed { pt: 58.0 }, .Fill, normal, BtMsg.SlateSplit)
++            v.button_box("find", "Find", .Fixed { pt: 52.0 }, .Fill, normal, BtMsg.SlateFind)
+         }
+     }
+ }
+@@ -953,7 +952,7 @@
+     })
+     v.stack("bt_bar_wrap", ui.Box { style: wrap_st, w: .Fill, h: .Fixed { pt: bar_h } }) { mut v =>
+         v.row("bt_bar", ui.Box { style: bar_st, w: .Fill, h: .Fill, align: .Center }) { mut v =>
+-            if tab_count <= 1u64 {
++            if tab_count == 0u64 {
+                 draw_bar_title(m, pal, bar, mut v)
+             } else {
+                 bt_draw_tab_strip(m, pal, bar, mut v)
+@@ -1118,7 +1117,7 @@
+     let tab_count = m.ws.tabs.len()
+     let ground = bar_ground(pal, 0.72)
+     let pill = convex_pill_style(pal, bar_ground(pal, if pal.is_dark { 0.78 } else { 0.90 }))
+-    let tab_active_st = v.style(ui.Style { clip_children: true, ..pill })
++    let tab_active_st = v.style(ui.Style { clip_children: true, bg: .Some(ui.Color.from_rgb(0x293244, 1.0)), border: .Some(ui.Color.from_rgb(0x85e6ce, 1.0)), border_w: 1.0, ..pill })
+     let tab_idle_st = v.style(ui.Style {
+         corners: .Capsule, clip_children: true,
+         bg: .Some(ui.Color.clear()),
+@@ -2753,6 +2752,7 @@
+         bt_draw_toasts(m, pal, bar_h, mut v)
+         match m.overlay {
+             .None => {}
++            .Folders { paths } => slate_draw_folders(m, pal, paths, mut v),
+             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
+             .Settings { tab } => bt_draw_settings(m, pal, tab, mut v),
+             .Confirm { kind, running_count, title } => {
+@@ -2760,4 +2760,35 @@
+             }
+         }
+     }
++}
++
++priv fn slate_draw_folders(m: BtWinModel, pal: ChPalette, paths: [str], mut v: ui.View<BtMsg>) {
++    let width = ch_clamp_dim(m.win_w, 480.0)
++    v.stack("folders_overlay", ch_scrim_box(mut v, pal)) { mut v =>
++        ch_backdrop(mut v, .CloseOverlay)
++        v.col("anchor", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
++            v.col("folders_card", ui.Box {
++                w: .Fixed { pt: width }, style: ch_sheet_style(mut v, pal, SHEET_RADIUS_PT),
++                pad: ui.Insets.all(20.0), gap: 10.0,
++            }) { mut v =>
++                v.text_box("header", "Saved folders", .Fill, .Hug, v.style(ui.Style {
++                    color: .Some(ch_ink(pal)), font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD),
++                }))
++                v.scroll("list", ui.Box { gap: 6.0, max_h: m.win_h * 0.55 }) { mut v =>
++                    let i: u64 = 0u64
++                    while i < paths.len() {
++                        v.row("$i", ui.Box { gap: 6.0, h: .Fixed { pt: 36.0 } }) { mut v =>
++                            v.button_box("open", paths[i], .Fill, .Fill, ch_confirm_button(mut v, pal, false), BtMsg.OpenFolder(i))
++                            v.button_box("remove", "×", .Fixed { pt: 38.0 }, .Fill, ch_confirm_button(mut v, pal, false), BtMsg.RemoveFolder(i))
++                        }
++                        i += 1u64
++                    }
++                }
++                v.row("actions", ui.Box { gap: 8.0, h: .Fixed { pt: 36.0 } }) { mut v =>
++                    v.button_box("save", "Save current folder", .Fill, .Fill, ch_confirm_button(mut v, pal, false), BtMsg.SaveFolder)
++                    v.button_box("close", "Close", .Fill, .Fill, ch_confirm_button(mut v, pal, false), BtMsg.CloseOverlay)
++                }
++            }
++        }
++    }
+ }
