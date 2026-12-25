@@ -68,3 +68,9 @@ header, #search { background: var(--bar); border-bottom: 1px solid #313849; padd
 .pane.focused { border-color: var(--mint); }
 #terminals[data-count="1"] .pane { border-color: transparent; }
 .pane.wide { grid-column: span 2; }
+
+header { align-items: flex-start; }
+header > button { margin-top: 1px; }
+#rename { background: var(--bar); color: var(--text); border: 1px solid #434e65; border-radius: 12px; padding: 20px; }
+#rename input { display: block; margin: 12px 0; padding: 8px; background: var(--base); border: 1px solid #434e65; border-radius: 6px; }
+#rename button[value="save"] { background: var(--mint); color: var(--base); }

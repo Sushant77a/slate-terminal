@@ -17,11 +17,27 @@ function select(id) {
   }
   $("terminals").dataset.count = group.ids.length;
   $("split").disabled = group.ids.length >= 4;
-  group.title.textContent = selected.name;
+  group.title.textContent = group.customTitle || selected.name;
   group.title.title = selected.directory;
   for (const key of group.ids) tabs.get(key).fit.fit();
   selected.term.focus();
 }
+function renameTab() {
+  const group = tabs.get(active)?.group;
+  if (!group || $("rename").open) return;
+  const dialog = $("rename");
+  dialog.returnValue = "";
+  $("tabName").value = group.customTitle || "";
+  dialog.onclose = () => {
+    if (dialog.returnValue === "save") {
+      group.customTitle = $("tabName").value.trim();
+      group.title.textContent = group.customTitle || tabs.get(group.active)?.name;
+    }
+    tabs.get(active)?.term.focus();
+  };
+  dialog.showModal();
+}
+
 async function create(folder, group) {
   try {
     if (group && group.ids.length >= 4) return;
@@ -44,6 +60,7 @@ async function create(folder, group) {
       const title = document.createElement("button");
       group = {button, title, ids: []};
       title.onclick = () => select(group.active);
+      title.ondblclick = renameTab;
       const close = document.createElement("button");
       close.className = "close";
       close.textContent = "×";
@@ -135,6 +152,7 @@ $("select").onclick=()=>{tabs.get(active)?.term.selectAll();$("context").hidePop
 window.addEventListener("resize", () => { for (const tab of tabs.values()) if (!tab.pane.hidden) tab.fit.fit(); });
 window.addEventListener("keydown",e=>{
  const mod=slate.mac?e.metaKey:e.ctrlKey, key=e.key.toLowerCase();
+ if(e.key === "F2"){e.preventDefault();renameTab();return;}
  if(!mod)return;
  if(e.shiftKey&&key==="t"){e.preventDefault();create();}
  else if(e.shiftKey&&key==="w"){e.preventDefault();closePane(active);}

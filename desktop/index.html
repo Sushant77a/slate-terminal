@@ -34,6 +34,14 @@
     <button id="next" title="Next match" aria-label="Next match">↓</button>
     <button id="dismiss" title="Close search" aria-label="Close search">×</button>
   </div>
+  <dialog id="rename">
+    <form method="dialog">
+      <label for="tabName">Rename tab</label>
+      <input id="tabName" maxlength="80" placeholder="Use folder name" autofocus>
+      <button value="save">Save</button>
+      <button value="cancel">Cancel</button>
+    </form>
+  </dialog>
   <main id="terminals"></main>
   <div id="context" popover>
     <button id="copy">Copy</button>
