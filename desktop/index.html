@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>Slate Terminal</title>
+  <link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="terminal.css">
+  <script defer src="node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script defer src="node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script defer src="node_modules/@xterm/addon-search/lib/addon-search.js"></script>
+  <script defer src="renderer.js"></script>
+</head>
+<body>
+  <header>
+    <div id="tabs" role="tablist" aria-label="Terminal tabs"></div>
+    <button id="new" class="icon" aria-label="New tab" title="New tab">+</button>
+    <button id="folders" class="icon" title="Saved folders" aria-label="Saved folders" popovertarget="bookmarks"><span class="folder-icon"></span></button>
+    <div class="spacer"></div>
+    <button id="smaller" class="icon" title="Zoom out" aria-label="Zoom out">−</button>
+    <button id="larger" class="icon" title="Zoom in" aria-label="Zoom in">+</button>
+    <button id="find" class="icon" title="Find" aria-label="Find"><span class="lens"></span></button>
+  </header>
+  <section id="bookmarks" popover>
+    <strong>Saved folders</strong>
+    <div id="saved"></div>
+    <button id="save">Save current folder</button>
+    <button id="choose">Choose folder to save…</button>
+  </section>
+  <div id="search" hidden>
+    <input type="search" id="query" placeholder="Find in terminal" aria-label="Find in terminal">
+    <button id="previous" title="Previous match" aria-label="Previous match">↑</button>
+    <button id="next" title="Next match" aria-label="Next match">↓</button>
+    <button id="dismiss" title="Close search" aria-label="Close search">×</button>
+  </div>
+  <main id="terminals"></main>
+  <div id="context" popover>
+    <button id="copy">Copy</button>
+    <button id="paste">Paste</button>
+    <button id="select">Select all</button>
+  </div>
+  <div id="error" hidden role="alert"></div>
+</body>
+</html>
