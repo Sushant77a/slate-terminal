@@ -1,0 +1,26 @@
+{
+  "name": "slate-terminal",
+  "productName": "Slate Terminal",
+  "version": "0.1.0",
+  "description": "A tabbed desktop terminal with saved folders",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "package": "node package.mjs"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.19",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/xterm": "6.0.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.7.0",
+    "png2icons": "2.0.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}
