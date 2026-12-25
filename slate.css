@@ -1,0 +1,78 @@
+window.slate, .slate toolbarview, .slate tabview {
+    background: #151922;
+    color: #e5ebf7;
+}
+.slate headerbar {
+    background: #202635;
+    color: #e5ebf7;
+    box-shadow: none;
+    border-bottom: 1px solid #313849;
+    min-height: 44px;
+    padding: 0 8px;
+}
+.slate .tabs {
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    padding: 0;
+}
+.slate tabbar > revealer > box {
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+}
+.slate tabbar tab {
+    color: #b1bcd1;
+    background: transparent;
+    border-radius: 9px;
+    margin: 0;
+    padding: 0;
+    min-height: 32px;
+    font-weight: 500;
+}
+.slate tabbar tab:checked, .slate tabbar tab:selected {
+    background: #343d54;
+    color: #f2f5fc;
+    box-shadow: inset 0 -2px #85e6ce;
+}
+.slate tabbar tab:hover:not(:checked) { background: #2b3345; }
+.slate tabbar tab:checked image, .slate tabbar tab:selected image { color: #85e6ce; }
+.slate button.tool, .slate menubutton.tool > button {
+    background: transparent;
+    color: #c3cde0;
+    min-height: 32px;
+    min-width: 32px;
+    padding: 0;
+    border-radius: 9px;
+    box-shadow: none;
+}
+.slate button.tool:hover, .slate menubutton.tool > button:hover { background: #364057; color: white; }
+.slate menubutton.tool > button:checked { background: #364057; color: #85e6ce; }
+.slate .folders > contents {
+    background: #202635;
+    color: #e5ebf7;
+    padding: 12px;
+}
+.slate .folders button { border-radius: 8px; }
+.slate .folders button:hover { background: #364057; }
+.slate .folders .caption { color: #b1bcd1; }
+.slate .folders separator { margin: 4px 0; }
+.slate button.tool:active { background: #49556c; }
+.slate button.add { background: #85e6ce; color: #102a28; }
+.slate button.add:hover { background: #adf4df; color: #102a28; }
+.slate button.add:active { background: #64c5ad; }
+.slate vte-terminal { padding: 14px 18px; background: #151922; }
+.slate scrollbar { background: #151922; }
+.slate scrollbar.vertical trough { margin: 2px; padding: 0; }
+.slate scrollbar slider { background: #434e65; min-width: 5px; }
+.slate .find {
+    padding: 7px 12px;
+    background: #202635;
+    border-bottom: 1px solid #313849;
+}
+.slate .find entry {
+    background: #151922;
+    color: #edf1fa;
+    border-radius: 8px;
+}
+.slate .find entry:focus-within { outline-color: #85e6ce; }

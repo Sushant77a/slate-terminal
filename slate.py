@@ -1,0 +1,454 @@
+#!/usr/bin/python3
+"""Slate Terminal, a GTK shell window for Fedora."""
+import json
+import os
+import sys
+from pathlib import Path
+
+import gi
+from gi.repository import GLib
+
+APP_ID = "local.slate.Terminal"
+# GTK reads the program name when it initializes the X11 window class.
+GLib.set_prgname(APP_ID)
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Vte", "3.91")
+from gi.repository import Adw, Gdk, Gio, Gtk, Pango, Vte
+
+FOLDERS_FILE = Path(GLib.get_user_config_dir()) / "slate-terminal" / "folders.json"
+BACKGROUND = "#151922"
+PCRE2_MULTILINE = 0x00000400
+PALETTE = (
+    "#343d51", "#ff8898", "#85e6ce", "#f3cc89",
+    "#8db7ff", "#cb9ef3", "#82d9f5", "#d6ddec",
+    "#7986a3", "#ff9fab", "#aaf3d9", "#ffe4ac",
+    "#b0cbff", "#dfb9ff", "#9ceafa", "#f8faff",
+)
+
+
+def color(value):
+    rgba = Gdk.RGBA()
+    rgba.parse(value)
+    return rgba
+
+
+def button(icon, tooltip, callback):
+    widget = Gtk.Button(icon_name=icon, tooltip_text=tooltip, focus_on_click=False,
+                        valign=Gtk.Align.CENTER)
+    widget.add_css_class("tool")
+    widget.connect("clicked", lambda _: callback())
+    return widget
+
+
+class Session(Gtk.Box):
+    def __init__(self, window, directory):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
+        self.window = window
+        self.directory = directory
+        self.pid = None
+        self.terminal = term = Vte.Terminal(hexpand=True, vexpand=True)
+        term.set_font(Pango.FontDescription.from_string("Hack 11"))
+        term.set_font_scale(window.scale)
+        term.set_colors(color("#e5ebf7"), color(BACKGROUND), [color(c) for c in PALETTE])
+        term.set_color_cursor(color("#85e6ce"))
+        term.set_color_cursor_foreground(color(BACKGROUND))
+        term.set_color_highlight(color("#3d567b"))
+        term.set_cursor_blink_mode(Vte.CursorBlinkMode.OFF)
+        term.set_scrollback_lines(20000)
+        term.set_scroll_on_output(False)
+        term.set_scroll_on_keystroke(True)
+        term.set_audible_bell(False)
+        term.set_mouse_autohide(True)
+        term.set_allow_hyperlink(True)
+        term.set_enable_sixel(True)
+        term.set_word_char_exceptions("-./_~:")
+        term.connect("child-exited", self.exited)
+        term.connect("termprops-changed", self.update_title)
+        menu = Gio.Menu()
+        menu.append("Copy", "win.copy")
+        menu.append("Paste", "win.paste")
+        menu.append("Select all", "win.select-all")
+        menu.append("Find", "win.find")
+        self.menu = Gtk.PopoverMenu.new_from_model(menu)
+        self.menu.set_parent(term)
+        click = Gtk.GestureClick(button=3)
+        click.connect("pressed", self.show_menu)
+        term.add_controller(click)
+        self.append(term)
+        self.append(Gtk.Scrollbar(orientation=Gtk.Orientation.VERTICAL,
+                                  adjustment=term.get_vadjustment()))
+        self.page = window.tabs.append(self)
+        self.page.set_icon(Gio.ThemedIcon.new("utilities-terminal-symbolic"))
+        self.update_title()
+        self.cancellable = Gio.Cancellable()
+        shell = os.environ.get("SHELL") or "/bin/bash"
+        term.spawn_async(Vte.PtyFlags.DEFAULT, str(directory), [shell], None,
+                         GLib.SpawnFlags.DEFAULT, None, None, -1,
+                         self.cancellable, self.spawned, None)
+
+    def show_menu(self, gesture, count, x, y):
+        point = Gdk.Rectangle()
+        point.x, point.y = int(x), int(y)
+        point.width = point.height = 1
+        self.menu.set_pointing_to(point)
+        self.menu.popup()
+
+    def spawned(self, term, pid, error, *_):
+        if error:
+            if not self.cancellable.is_cancelled():
+                term.feed(("Could not start shell: " + error.message + "\r\n").encode())
+            return
+        self.pid = pid
+
+    def cwd(self):
+        if self.pid:
+            try:
+                return Path(os.readlink(f"/proc/{self.pid}/cwd"))
+            except OSError:
+                pass
+        return self.directory
+
+    def update_title(self, *_):
+        path = self.cwd()
+        title = "~" if path == Path.home() else path.name or "/"
+        self.page.set_title(title)
+        self.page.set_tooltip(str(path))
+
+    def busy(self):
+        if not self.pid:
+            return False
+        try:
+            return os.tcgetpgrp(self.terminal.get_pty().get_fd()) != self.pid
+        except (AttributeError, OSError):
+            return False
+
+    def exited(self, term, status):
+        self.pid = None
+        if self.get_parent():
+            self.window.tabs.close_page(self.page)
+
+
+class SavedFolders(Gtk.MenuButton):
+    def __init__(self, window):
+        super().__init__(icon_name="folder-symbolic", valign=Gtk.Align.CENTER,
+                         tooltip_text="Saved folders (Ctrl+Shift+O)")
+        self.window = window
+        self.add_css_class("tool")
+        popover = Gtk.Popover()
+        popover.add_css_class("folders")
+        self.set_popover(popover)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        content.set_size_request(310, -1)
+        popover.set_child(content)
+        heading = Gtk.Label(label="Saved folders", xalign=0)
+        heading.add_css_class("heading")
+        content.append(heading)
+        self.rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    propagate_natural_height=True, max_content_height=300)
+        scroll.set_child(self.rows)
+        content.append(scroll)
+        content.append(Gtk.Separator())
+        self.save_here = Gtk.Button(label="Save current folder")
+        self.save_here.connect("clicked", lambda _: self.save(self.current_folder()))
+        content.append(self.save_here)
+        choose = Gtk.Button(label="Choose folder to save…")
+        choose.connect("clicked", self.choose_folder)
+        content.append(choose)
+        popover.connect("show", self.refresh)
+
+    def current_folder(self):
+        return self.window.tabs.get_selected_page().get_child().cwd()
+
+    def refresh(self, *_):
+        while child := self.rows.get_first_child():
+            self.rows.remove(child)
+        self.save_here.set_sensitive(self.current_folder() not in self.window.get_application().folders)
+        for path in self.window.get_application().folders:
+            row = Gtk.Box(spacing=4)
+            label = Gtk.Label(label=path.name or "/", xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            label.add_css_class("heading")
+            description = Gtk.Label(label=str(path), xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+            description.add_css_class("dim-label")
+            description.add_css_class("caption")
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            text.append(label)
+            text.append(description)
+            launch = Gtk.Button(child=text, hexpand=True, tooltip_text=f"Open {path} in a new tab")
+            launch.add_css_class("flat")
+            launch.connect("clicked", lambda _, folder=path: self.open(folder))
+            row.append(launch)
+            row.append(button("list-remove-symbolic", f"Remove {path} from saved folders",
+                              lambda folder=path: self.remove(folder)))
+            self.rows.append(row)
+
+    def open(self, path):
+        self.popdown()
+        if path.is_dir():
+            self.window.new_tab(path)
+        else:
+            self.window.folder_error("Folder unavailable", str(path))
+
+    def choose_folder(self, _):
+        self.popdown()
+        dialog = Gtk.FileDialog(title="Save a folder", accept_label="Save folder",
+                                initial_folder=Gio.File.new_for_path(str(self.current_folder())))
+        dialog.select_folder(self.window, None, self.chosen)
+
+    def chosen(self, dialog, result):
+        try:
+            path = dialog.select_folder_finish(result).get_path()
+        except GLib.Error as error:
+            if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+                self.window.folder_error("Could not select folder", error.message)
+            return
+        if path:
+            self.save(Path(path))
+        else:
+            self.window.folder_error("Choose a local folder", "Slate needs a local path to start a shell.")
+
+    def save(self, path):
+        self.popdown()
+        folders = self.window.get_application().folders
+        if path not in folders:
+            self.window.save_folders([*folders, path])
+
+    def remove(self, path):
+        self.window.save_folders([folder for folder in self.window.get_application().folders if folder != path])
+        self.refresh()
+
+
+class TerminalWindow(Adw.ApplicationWindow):
+    def __init__(self, app, directory):
+        super().__init__(application=app, title="Slate Terminal", icon_name=APP_ID,
+                         default_width=1160, default_height=700)
+        self.add_css_class("slate")
+        self.scale = 1.0
+        self.tabs = Adw.TabView()
+        self.tabs.connect("notify::selected-page", self.switched)
+        self.tabs.connect("close-page", self.close_page)
+        self.tabs.connect("page-detached", self.detached)
+        self.connect("close-request", self.close_window)
+        self.confirmed_close = False
+
+        toolbar = Adw.ToolbarView()
+        self.set_content(toolbar)
+        header = Adw.HeaderBar()
+        header.set_show_start_title_buttons(False)
+        toolbar.add_top_bar(header)
+        strip = Adw.TabBar(view=self.tabs, autohide=False, expand_tabs=True)
+        strip.set_size_request(220, -1)
+        self.tabs.connect("notify::n-pages", lambda tabs, _: strip.set_size_request(
+            min(660, 220 * tabs.get_n_pages()), -1))
+        strip.add_css_class("tabs")
+        bar = Gtk.Box(spacing=6, halign=Gtk.Align.START)
+        bar.append(strip)
+        add = button("list-add-symbolic", "New tab (Ctrl+Shift+T)", self.new_tab)
+        add.add_css_class("add")
+        bar.append(add)
+        self.saved_folders = SavedFolders(self)
+        bar.append(self.saved_folders)
+        header.set_title_widget(Gtk.Box())
+        header.pack_start(bar)
+        header.pack_end(button("edit-find-symbolic", "Find (Ctrl+Shift+F)", self.toggle_find))
+        header.pack_end(button("zoom-in-symbolic", "Zoom in (Ctrl++)", lambda: self.zoom(0.1)))
+        header.pack_end(button("zoom-out-symbolic", "Zoom out (Ctrl+-)", lambda: self.zoom(-0.1)))
+
+        self.find = Gtk.Box(spacing=6, visible=False)
+        self.find.add_css_class("find")
+        self.query = Gtk.Entry(hexpand=True, placeholder_text="Find in terminal")
+        self.query.connect("changed", self.search)
+        self.query.connect("activate", lambda _: self.match(True))
+        self.find.append(self.query)
+        self.find.append(button("go-up-symbolic", "Previous match", lambda: self.match(False)))
+        self.find.append(button("go-down-symbolic", "Next match", lambda: self.match(True)))
+        self.find.append(button("window-close-symbolic", "Close search (Esc)", self.toggle_find))
+        toolbar.add_top_bar(self.find)
+        toolbar.set_content(self.tabs)
+
+        shortcuts = {
+            "new-tab": (self.new_tab, "<Ctrl><Shift>t"),
+            "folders": (self.saved_folders.popup, "<Ctrl><Shift>o"),
+            "close-tab": (lambda: self.tabs.close_page(self.tabs.get_selected_page()), "<Ctrl><Shift>w"),
+            "copy": (lambda: self.term.copy_clipboard_format(Vte.Format.TEXT), "<Ctrl><Shift>c"),
+            "paste": (lambda: self.term.paste_clipboard(), "<Ctrl><Shift>v"),
+            "select-all": (lambda: self.term.select_all(), "<Ctrl><Shift>a"),
+            "find": (self.toggle_find, "<Ctrl><Shift>f"),
+            "zoom-in": (lambda: self.zoom(0.1), "<Ctrl>plus", "<Ctrl>equal", "<Ctrl>KP_Add"),
+            "zoom-out": (lambda: self.zoom(-0.1), "<Ctrl>minus", "<Ctrl>KP_Subtract"),
+            "zoom-reset": (lambda: self.zoom(0), "<Ctrl>0"),
+            "fullscreen": (self.toggle_fullscreen, "F11"),
+        }
+        for name, (callback, *keys) in shortcuts.items():
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", lambda _a, _p, fn=callback: fn())
+            self.add_action(action)
+            app.set_accels_for_action("win." + name, keys)
+        keyboard = Gtk.EventControllerKey()
+        keyboard.connect("key-pressed", self.key_pressed)
+        self.query.add_controller(keyboard)
+        self.new_tab(directory)
+
+    @property
+    def term(self):
+        return self.tabs.get_selected_page().get_child().terminal
+
+    def sessions(self):
+        for position in range(self.tabs.get_n_pages()):
+            yield self.tabs.get_nth_page(position).get_child()
+
+    def folder_error(self, title, message):
+        dialog = Adw.AlertDialog(heading=title, body=message)
+        dialog.add_response("ok", "OK")
+        dialog.present(self)
+
+    def save_folders(self, folders):
+        try:
+            FOLDERS_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            data = json.dumps([str(path) for path in folders], indent=2) + "\n"
+            GLib.file_set_contents_full(str(FOLDERS_FILE), data.encode(),
+                                        GLib.FileSetContentsFlags.CONSISTENT, 0o600)
+        except (GLib.Error, OSError) as error:
+            self.folder_error("Could not save folders", str(error))
+            return
+        self.get_application().folders = folders
+
+    def new_tab(self, directory=None):
+        if directory is None:
+            directory = self.tabs.get_selected_page().get_child().cwd()
+        session = Session(self, directory)
+        self.tabs.set_selected_page(session.page)
+        session.terminal.grab_focus()
+
+    def switched(self, *_):
+        if not self.tabs.get_selected_page():
+            return
+        self.find.set_visible(False)
+        self.query.set_text("")
+        self.term.grab_focus()
+
+    def detached(self, tabs, page, position):
+        session = page.get_child()
+        session.cancellable.cancel()
+        session.menu.unparent()
+        if not tabs.get_n_pages():
+            self.close()
+
+    def confirm(self, callback):
+        dialog = Adw.AlertDialog(heading="Close running commands?",
+                                 body="Closing the terminal will end the running commands.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("close", "Close")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.set_response_appearance("close", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.choose(self, None, lambda d, result: callback(d.choose_finish(result) == "close"))
+
+    def close_page(self, tabs, page):
+        if page.get_child().busy():
+            self.confirm(lambda accepted: tabs.close_page_finish(page, accepted))
+        else:
+            tabs.close_page_finish(page, True)
+        return True
+
+    def close_window(self, *_):
+        if self.confirmed_close or not any(s.busy() for s in self.sessions()):
+            return False
+
+        def finish(accepted):
+            if accepted:
+                self.confirmed_close = True
+                self.close()
+
+        self.confirm(finish)
+        return True
+
+    def zoom(self, delta):
+        self.scale = min(2.5, max(0.6, round(self.scale + delta, 1))) if delta else 1.0
+        for session in self.sessions():
+            session.terminal.set_font_scale(self.scale)
+
+    def toggle_fullscreen(self):
+        self.unfullscreen() if self.is_fullscreen() else self.fullscreen()
+
+    def toggle_find(self):
+        self.find.set_visible(not self.find.get_visible())
+        if self.find.get_visible():
+            self.query.grab_focus()
+            self.query.select_region(0, -1)
+        else:
+            self.query.set_text("")
+            self.term.grab_focus()
+
+    def key_pressed(self, controller, key, code, modifiers):
+        if key == Gdk.KEY_Escape:
+            self.toggle_find()
+            return True
+        if key == Gdk.KEY_Return and modifiers & Gdk.ModifierType.SHIFT_MASK:
+            self.match(False)
+            return True
+        return False
+
+    def search(self, entry):
+        text = entry.get_text()
+        entry.remove_css_class("error")
+        if not text:
+            self.term.search_set_regex(None, 0)
+            return
+        pattern = GLib.regex_escape_string(text, -1)
+        regex = Vte.Regex.new_for_search(pattern, -1, Vte.REGEX_FLAGS_DEFAULT | PCRE2_MULTILINE)
+        self.term.search_set_regex(regex, 0)
+        self.term.search_set_wrap_around(True)
+        self.match(False)
+
+    def match(self, forward):
+        if self.query.get_text():
+            found = self.term.search_find_next() if forward else self.term.search_find_previous()
+            if found:
+                self.query.remove_css_class("error")
+            else:
+                self.query.add_css_class("error")
+
+
+class Slate(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.folders = []
+        self.folder_read_error = None
+        try:
+            paths = json.loads(FOLDERS_FILE.read_text())
+            if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
+                raise ValueError("Expected a list of absolute folder paths.")
+            self.folders = list(dict.fromkeys(Path(p) for p in paths))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as error:
+            self.folder_read_error = str(error)
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        Gtk.Window.set_default_icon_name(APP_ID)
+        self.get_style_manager().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        css = Gtk.CssProvider()
+        css.load_from_path(str(Path(__file__).with_name("slate.css")))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def do_command_line(self, command):
+        arguments = command.get_arguments()
+        directory = Path(command.get_cwd() or Path.home())
+        if len(arguments) > 1:
+            directory = (directory / arguments[1]).resolve()
+        if not directory.is_dir():
+            return 1
+        window = TerminalWindow(self, directory)
+        window.present()
+        if self.folder_read_error:
+            window.folder_error("Could not read saved folders", self.folder_read_error)
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(Slate().run(sys.argv))
