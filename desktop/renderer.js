@@ -4,17 +4,32 @@ let size = 14;
 const $ = id => document.getElementById(id);
 const error = message => { $("error").textContent = message; $("error").hidden = false; };
 function select(id) {
+  const selected = tabs.get(id);
+  if (!selected) return;
   active = id;
+  const group = selected.group;
+  group.active = id;
   for (const [key, tab] of tabs) {
-    tab.pane.hidden = key !== id;
-    tab.button.classList.toggle("active", key === id);
+    tab.pane.hidden = tab.group !== group;
+    tab.button.classList.toggle("active", tab.group === group);
+    tab.pane.classList.toggle("focused", key === id);
+    tab.pane.classList.toggle("wide", group.ids.length === 3 && key === group.ids[2]);
   }
-  const tab = tabs.get(id);
-  if (tab) { tab.fit.fit(); tab.term.focus(); }
+  $("terminals").dataset.count = group.ids.length;
+  $("split").disabled = group.ids.length >= 4;
+  group.title.textContent = selected.name;
+  group.title.title = selected.directory;
+  for (const key of group.ids) tabs.get(key).fit.fit();
+  selected.term.focus();
 }
-async function create(folder) {
+async function create(folder, group) {
   try {
+    if (group && group.ids.length >= 4) return;
     const info = await slate.create(active, folder);
+    if (group && (!group.ids.length || group.ids.length >= 4)) {
+      await slate.close(info.id);
+      return;
+    }
     const pane = document.createElement("div");
     pane.className = "pane";
     $("terminals").append(pane);
@@ -23,13 +38,29 @@ async function create(folder) {
     const fit = new FitAddon.FitAddon();
     const search = new SearchAddon.SearchAddon();
     term.loadAddon(fit); term.loadAddon(search); term.open(pane);
-    const button = document.createElement("div"); button.className = "tab";
-    const title = document.createElement("button"); title.textContent = info.name; title.title = info.directory;
-    title.onclick = () => select(info.id);
-    const close = document.createElement("button"); close.className = "close"; close.textContent = "×"; close.title = "Close tab";
-    close.onclick = async () => { if (await slate.close(info.id)) remove(info.id); };
-    button.append(title, close); $("tabs").append(button);
-    tabs.set(info.id, {pane, term, fit, search, button});
+    if (!group) {
+      const button = document.createElement("div");
+      button.className = "tab";
+      const title = document.createElement("button");
+      group = {button, title, ids: []};
+      title.onclick = () => select(group.active);
+      const close = document.createElement("button");
+      close.className = "close";
+      close.textContent = "×";
+      close.title = "Close tab";
+      close.onclick = async () => {
+        for (const id of [...group.ids]) {
+          if (!await closePane(id)) break;
+        }
+      };
+      button.append(title, close);
+      $("tabs").append(button);
+    }
+    group.ids.push(info.id);
+    tabs.set(info.id, {...info, pane, term, fit, search, group, button: group.button});
+    pane.addEventListener("pointerdown", () => {
+      if (active !== info.id) select(info.id);
+    });
     term.onData(data => slate.input(info.id, data));
     term.onResize(({cols, rows}) => slate.resize(info.id, cols, rows));
     term.parser.registerOscHandler(7, uri => { slate.directory(info.id, uri); return true; });
@@ -45,12 +76,28 @@ async function create(folder) {
     select(info.id);
   } catch (e) { error(e.message); }
 }
-function remove(id) {
-  const tab = tabs.get(id); if (!tab) return;
-  tab.term.dispose(); tab.pane.remove(); tab.button.remove(); tabs.delete(id);
-  if (active === id) select([...tabs.keys()].at(-1));
-  if (!tabs.size) window.close();
+async function closePane(id) {
+  if (!await slate.close(id)) return false;
+  remove(id);
+  return true;
 }
+function remove(id) {
+  const tab = tabs.get(id);
+  if (!tab) return;
+  const group = tab.group;
+  tab.term.dispose();
+  tab.pane.remove();
+  tabs.delete(id);
+  group.ids = group.ids.filter(key => key !== id);
+  if (!group.ids.length) group.button.remove();
+  if (group.active === id) group.active = group.ids.at(-1);
+  if (!tabs.size) return window.close();
+  if (active === id) select(group.active ?? [...tabs.values()].at(-1).group.active);
+  else if (tabs.get(active).group === group) select(active);
+}
+$("split").onclick = () => {
+  if (tabs.has(active)) create(undefined, tabs.get(active).group);
+};
 slate.onData((id, data) => tabs.get(id)?.term.write(data));
 slate.onExit(remove);
 $("new").onclick = () => create();
@@ -85,12 +132,18 @@ $("terminals").oncontextmenu=e=>{e.preventDefault(); $("context").style.left=e.c
 $("copy").onclick=()=>{const t=tabs.get(active)?.term;if(t?.hasSelection())navigator.clipboard.writeText(t.getSelection());$("context").hidePopover();};
 $("paste").onclick=async()=>{try{slate.input(active,await navigator.clipboard.readText());}catch(e){error(e.message);}$("context").hidePopover();};
 $("select").onclick=()=>{tabs.get(active)?.term.selectAll();$("context").hidePopover();};
-window.addEventListener("resize",()=>tabs.get(active)?.fit.fit());
+window.addEventListener("resize", () => { for (const tab of tabs.values()) if (!tab.pane.hidden) tab.fit.fit(); });
 window.addEventListener("keydown",e=>{
  const mod=slate.mac?e.metaKey:e.ctrlKey, key=e.key.toLowerCase();
  if(!mod)return;
  if(e.shiftKey&&key==="t"){e.preventDefault();create();}
- else if(e.shiftKey&&key==="w"){e.preventDefault();tabs.get(active)?.button.querySelector(".close").click();}
+ else if(e.shiftKey&&key==="w"){e.preventDefault();closePane(active);}
+ else if(e.shiftKey&&key==="d"){e.preventDefault();$("split").click();}
+ else if(e.shiftKey&&key==="p"){
+   e.preventDefault();
+   const ids = tabs.get(active)?.group.ids;
+   if (ids) select(ids[(ids.indexOf(active)+1)%ids.length]);
+ }
  else if(e.shiftKey&&key==="f"){e.preventDefault();$("find").click();}
  else if(e.shiftKey&&key==="o"){e.preventDefault();$("folders").click();}
  else if(key==="+"||key==="="){e.preventDefault();zoom(1);}
