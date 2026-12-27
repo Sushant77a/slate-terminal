@@ -315,6 +315,7 @@ class TerminalWindow(Adw.ApplicationWindow):
         header.add_css_class("terminal-header")
         handle = Gtk.WindowHandle(child=header)
         toolbar.add_top_bar(handle)
+        header.append(self.build_window_controls())
         self.strip = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                  max_children_per_line=8, column_spacing=4, row_spacing=4,
                                  hexpand=True, valign=Gtk.Align.CENTER)
@@ -326,20 +327,16 @@ class TerminalWindow(Adw.ApplicationWindow):
         bar.append(add)
         self.saved_folders = SavedFolders(self)
         bar.append(self.saved_folders)
-        self.split_button = Gtk.Button(label="Split", tooltip_text="Split pane (Ctrl+Shift+D)",
-                                       focus_on_click=False, valign=Gtk.Align.CENTER)
-        self.split_button.connect("clicked", lambda _: self.split())
+        self.split_button = button("view-dual-symbolic", "Split pane (Ctrl+Shift+D)", self.split)
         bar.append(self.split_button)
         header.append(bar)
         self.overview = Adw.TabOverview(view=self.tabs, child=toolbar)
         self.set_content(self.overview)
         self.overview.connect("create-tab", lambda _: self.new_tab())
         header.append(button("view-grid-symbolic", "All tabs (Ctrl+Shift+L)", self.toggle_overview))
-        header.append(button("edit-find-symbolic", "Find (Ctrl+Shift+F)", self.toggle_find))
-        header.append(button("zoom-in-symbolic", "Zoom in (Ctrl++)", lambda: self.zoom(0.1)))
         header.append(button("zoom-out-symbolic", "Zoom out (Ctrl+-)", lambda: self.zoom(-0.1)))
-
-        header.append(Gtk.WindowControls(side=Gtk.PackType.END))
+        header.append(button("zoom-in-symbolic", "Zoom in (Ctrl++)", lambda: self.zoom(0.1)))
+        header.append(button("edit-find-symbolic", "Find (Ctrl+Shift+F)", self.toggle_find))
         control = bar.get_next_sibling()
         while control:
             control.set_valign(Gtk.Align.START)
@@ -388,6 +385,32 @@ class TerminalWindow(Adw.ApplicationWindow):
     @property
     def term(self):
         return self.tabs.get_selected_page().get_child().active.terminal
+
+    def build_window_controls(self):
+        controls = Gtk.Box(spacing=8, valign=Gtk.Align.START, margin_top=6)
+        controls.add_css_class("traffic-lights")
+
+        def dot(kind, glyph, tooltip, callback):
+            label = Gtk.Label(label=glyph)
+            btn = Gtk.Button(child=label, tooltip_text=tooltip,
+                             focus_on_click=False, valign=Gtk.Align.CENTER)
+            btn.add_css_class("traffic-dot")
+            btn.add_css_class(kind)
+            btn.connect("clicked", lambda _: callback())
+            return btn
+
+        controls.append(dot("close", "×", "Close", self.close))
+        controls.append(dot("minimize", "−", "Minimize", self.minimize))
+        self.maximize_button = dot("maximize", "+", "Maximize", self.toggle_maximize)
+        controls.append(self.maximize_button)
+        self.connect("notify::maximized", self.update_maximize_button)
+        return controls
+
+    def toggle_maximize(self):
+        self.unmaximize() if self.is_maximized() else self.maximize()
+
+    def update_maximize_button(self, *_):
+        self.maximize_button.set_tooltip_text("Restore" if self.is_maximized() else "Maximize")
 
     def update_split(self):
         page = self.tabs.get_selected_page()

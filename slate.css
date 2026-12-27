@@ -47,6 +47,33 @@ window.slate, .slate toolbarview, .slate tabview {
 .slate .folders .caption { color: #b1bcd1; }
 .slate .folders separator { margin: 4px 0; }
 .slate button.tool:active { background: #49556c; }
+.slate .traffic-lights {
+    min-height: 32px;
+    margin: 0 6px 0 4px;
+}
+.slate .traffic-lights button.traffic-dot {
+    min-width: 14px;
+    min-height: 14px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 999px;
+    box-shadow: none;
+}
+.slate .traffic-lights button.traffic-dot.close { background: #ff5f57; }
+.slate .traffic-lights button.traffic-dot.minimize { background: #febc2e; }
+.slate .traffic-lights button.traffic-dot.maximize { background: #28c840; }
+.slate .traffic-lights button.traffic-dot:active { filter: brightness(0.85); }
+.slate:backdrop .traffic-lights button.traffic-dot { background: #434e65; }
+.slate .traffic-lights button.traffic-dot label {
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    color: rgba(16, 20, 28, 0.78);
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+.slate .traffic-lights:hover button.traffic-dot label { opacity: 1; }
 .slate button.add { background: #85e6ce; color: #102a28; }
 .slate button.add:hover { background: #adf4df; color: #102a28; }
 .slate button.add:active { background: #64c5ad; }
