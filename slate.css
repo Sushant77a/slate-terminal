@@ -46,6 +46,7 @@ window.slate, .slate toolbarview, .slate tabview {
 .slate .folders button:hover { background: #364057; }
 .slate .folders .caption { color: #b1bcd1; }
 .slate .folders separator { margin: 4px 0; }
+.slate .theme-preset { padding: 6px 8px; border-radius: 8px; }
 .slate button.tool:active { background: #49556c; }
 .slate .traffic-lights {
     min-height: 32px;

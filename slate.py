@@ -18,14 +18,234 @@ gi.require_version("Vte", "3.91")
 from gi.repository import Adw, Gdk, Gio, Gtk, Pango, Vte
 
 FOLDERS_FILE = Path(GLib.get_user_config_dir()) / "slate-terminal" / "folders.json"
-BACKGROUND = "#151922"
+THEME_FILE = Path(GLib.get_user_config_dir()) / "slate-terminal" / "theme.json"
 PCRE2_MULTILINE = 0x00000400
-PALETTE = (
+DEFAULT_PALETTE = (
     "#343d51", "#ff8898", "#85e6ce", "#f3cc89",
     "#8db7ff", "#cb9ef3", "#82d9f5", "#d6ddec",
     "#7986a3", "#ff9fab", "#aaf3d9", "#ffe4ac",
     "#b0cbff", "#dfb9ff", "#9ceafa", "#f8faff",
 )
+LIGHT_PALETTE = (
+    "#2e3440", "#c83e4d", "#0f8a6c", "#b7791f",
+    "#2563eb", "#7c3aed", "#0891b2", "#475569",
+    "#64748b", "#e11d48", "#059669", "#d97706",
+    "#3b82f6", "#8b5cf6", "#06b6d4", "#1e293b",
+)
+FOCUS_FAVORITES = ("mocha", "dracula", "solarized")
+THEMES = {
+    "mocha": {
+        "name": "Catppuccin",
+        "subtitle": "Low-glare dark · #1e1e2e",
+        "background": "#1e1e2e",
+        "foreground": "#cdd6f4",
+        "accent": "#89b4fa",
+        "palette": (
+            "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af",
+            "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+            "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af",
+            "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+        ),
+    },
+    "dracula": {
+        "name": "Dracula",
+        "subtitle": "Ergonomic charcoal · #282a36",
+        "background": "#282a36",
+        "foreground": "#f8f8f2",
+        "accent": "#bd93f9",
+        "palette": (
+            "#21222c", "#ff5555", "#50fa7b", "#f1fa8c",
+            "#bd93f9", "#ff79c6", "#8be9fd", "#f8f8f2",
+            "#6272a4", "#ff6e6e", "#69ff94", "#ffffa5",
+            "#d6acff", "#ff92df", "#a4ffff", "#ffffff",
+        ),
+    },
+    "solarized": {
+        "name": "Solarized Light",
+        "subtitle": "Daytime cream · #fdf6e3",
+        "background": "#fdf6e3",
+        "foreground": "#586e75",
+        "accent": "#268bd2",
+        "palette": (
+            "#073642", "#dc322f", "#859900", "#b58900",
+            "#268bd2", "#d33682", "#2aa198", "#eee8d5",
+            "#002b36", "#cb4b16", "#586e75", "#657b83",
+            "#839496", "#6c71c4", "#93a1a1", "#fdf6e3",
+        ),
+    },
+    "slate": {
+        "name": "Slate",
+        "background": "#151922",
+        "foreground": "#e5ebf7",
+        "accent": "#85e6ce",
+        "palette": DEFAULT_PALETTE,
+    },
+    "forest": {
+        "name": "Forest",
+        "background": "#121b17",
+        "foreground": "#e2efe8",
+        "accent": "#6ee7b7",
+        "palette": DEFAULT_PALETTE,
+    },
+    "nord": {
+        "name": "Nord",
+        "background": "#2e3440",
+        "foreground": "#eceff4",
+        "accent": "#88c0d0",
+        "palette": (
+            "#3b4252", "#bf616a", "#a3be8c", "#ebcb8b",
+            "#81a1c1", "#b48ead", "#88c0d0", "#e5e9f0",
+            "#4c566a", "#bf616a", "#a3be8c", "#ebcb8b",
+            "#81a1c1", "#b48ead", "#8fbcbb", "#eceff4",
+        ),
+    },
+    "ember": {
+        "name": "Ember",
+        "background": "#1b1512",
+        "foreground": "#f5ebe0",
+        "accent": "#f59e0b",
+        "palette": DEFAULT_PALETTE,
+    },
+    "rose": {
+        "name": "Rose Pine",
+        "background": "#191724",
+        "foreground": "#e0def4",
+        "accent": "#ebbcba",
+        "palette": (
+            "#26233a", "#eb6f92", "#9ccfd8", "#f6c177",
+            "#31748f", "#c4a7e7", "#ebbcba", "#e0def4",
+            "#6e6a86", "#eb6f92", "#9ccfd8", "#f6c177",
+            "#31748f", "#c4a7e7", "#ebbcba", "#e0def4",
+        ),
+    },
+}
+
+
+def hex_to_rgb(value):
+    text = value.lstrip("#")
+    return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def rgb_to_hex(rgb):
+    return "#{:02x}{:02x}{:02x}".format(*(max(0, min(255, round(c))) for c in rgb))
+
+
+def blend(first, second, ratio):
+    a, b = hex_to_rgb(first), hex_to_rgb(second)
+    return rgb_to_hex(tuple(x + (y - x) * ratio for x, y in zip(a, b)))
+
+
+def luminance(value):
+    r, g, b = (c / 255 for c in hex_to_rgb(value))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def rgba_to_hex(rgba):
+    return "#{:02x}{:02x}{:02x}".format(
+        round(rgba.red * 255), round(rgba.green * 255), round(rgba.blue * 255))
+
+
+def valid_hex(value):
+    return isinstance(value, str) and len(value) == 7 and value[0] == "#" and all(
+        c in "0123456789abcdefABCDEF" for c in value[1:])
+
+
+def resolve_theme(theme_id, custom):
+    preset = THEMES.get(theme_id, THEMES["slate"])
+    bg = custom.get("background") or preset["background"]
+    fg = custom.get("foreground") or preset["foreground"]
+    accent = custom.get("accent") or preset["accent"]
+    light = luminance(bg) > 0.5
+    bar = blend(bg, fg, 0.06 if light else 0.07)
+    surface = blend(bg, fg, 0.13 if light else 0.15)
+    hover = blend(bg, fg, 0.18 if light else 0.22)
+    border = blend(bg, fg, 0.16 if light else 0.14)
+    muted = blend(fg, bg, 0.30)
+    slider = blend(bg, fg, 0.28)
+    highlight = blend(bg, accent, 0.28)
+    accent_fg = "#102a28" if luminance(accent) > 0.45 else "#ffffff"
+    accent_hover = blend(accent, "#ffffff" if not light else "#000000", 0.22)
+    accent_active = blend(accent, "#000000" if not light else "#ffffff", 0.18)
+    palette = preset["palette"]
+    if light and preset is not THEMES["solarized"]:
+        palette = LIGHT_PALETTE
+    return {
+        "id": theme_id if theme_id in THEMES else "slate",
+        "background": bg,
+        "foreground": fg,
+        "accent": accent,
+        "light": light,
+        "bar": bar,
+        "surface": surface,
+        "hover": hover,
+        "border": border,
+        "muted": muted,
+        "slider": slider,
+        "highlight": highlight,
+        "accent_fg": accent_fg,
+        "accent_hover": accent_hover,
+        "accent_active": accent_active,
+        "palette": palette,
+    }
+
+
+def theme_css(theme):
+    return f"""
+window.slate, .slate toolbarview, .slate tabview {{
+    background: {theme["background"]};
+    color: {theme["foreground"]};
+}}
+.slate .terminal-header {{
+    background: {theme["bar"]};
+    color: {theme["foreground"]};
+    border-bottom: 1px solid {theme["border"]};
+}}
+.slate .terminal-tab {{ color: {theme["muted"]}; }}
+.slate .terminal-tab.active {{
+    background: {theme["surface"]};
+    color: {theme["foreground"]};
+    box-shadow: inset 0 -2px {theme["accent"]};
+}}
+.slate .terminal-tab button:hover {{ background: {theme["hover"]}; }}
+.slate button.tool, .slate menubutton.tool > button {{ color: {theme["muted"]}; }}
+.slate button.tool:hover, .slate menubutton.tool > button:hover {{
+    background: {theme["surface"]};
+    color: {theme["foreground"]};
+}}
+.slate menubutton.tool > button:checked {{
+    background: {theme["surface"]};
+    color: {theme["accent"]};
+}}
+.slate button.tool:active {{ background: {theme["hover"]}; }}
+.slate .folders > contents {{
+    background: {theme["bar"]};
+    color: {theme["foreground"]};
+}}
+.slate .folders button:hover {{ background: {theme["surface"]}; }}
+.slate .folders .caption {{ color: {theme["muted"]}; }}
+.slate .theme-preset.selected {{
+    background: {theme["surface"]};
+    box-shadow: inset 0 0 0 1px {theme["accent"]};
+}}
+.slate button.add {{ background: {theme["accent"]}; color: {theme["accent_fg"]}; }}
+.slate button.add:hover {{ background: {theme["accent_hover"]}; color: {theme["accent_fg"]}; }}
+.slate button.add:active {{ background: {theme["accent_active"]}; }}
+.slate vte-terminal {{ background: {theme["background"]}; }}
+.slate scrollbar {{ background: {theme["background"]}; }}
+.slate scrollbar slider {{ background: {theme["slider"]}; }}
+.slate .find {{
+    background: {theme["bar"]};
+    border-bottom: 1px solid {theme["border"]};
+}}
+.slate .find entry {{
+    background: {theme["background"]};
+    color: {theme["foreground"]};
+}}
+.slate .find entry:focus-within {{ outline-color: {theme["accent"]}; }}
+.slate .pane {{ border: 1px solid {theme["border"]}; }}
+.slate .pane.focused {{ border-color: {theme["accent"]}; }}
+.slate .pane:only-child {{ border-color: transparent; }}
+"""
 
 
 def color(value):
@@ -53,10 +273,7 @@ class Session(Gtk.Box):
         self.terminal = term = Vte.Terminal(hexpand=True, vexpand=True)
         term.set_font(Pango.FontDescription.from_string("Hack 11"))
         term.set_font_scale(window.scale)
-        term.set_colors(color("#e5ebf7"), color(BACKGROUND), [color(c) for c in PALETTE])
-        term.set_color_cursor(color("#85e6ce"))
-        term.set_color_cursor_foreground(color(BACKGROUND))
-        term.set_color_highlight(color("#3d567b"))
+        self.apply_theme(window.get_application().active_theme())
         term.set_cursor_blink_mode(Vte.CursorBlinkMode.OFF)
         term.set_scrollback_lines(20000)
         term.set_scroll_on_output(False)
@@ -88,6 +305,14 @@ class Session(Gtk.Box):
         term.spawn_async(Vte.PtyFlags.DEFAULT, str(directory), [shell], None,
                          GLib.SpawnFlags.DEFAULT, None, None, -1,
                          self.cancellable, self.spawned, None)
+
+    def apply_theme(self, theme):
+        term = self.terminal
+        term.set_colors(color(theme["foreground"]), color(theme["background"]),
+                        [color(c) for c in theme["palette"]])
+        term.set_color_cursor(color(theme["accent"]))
+        term.set_color_cursor_foreground(color(theme["background"]))
+        term.set_color_highlight(color(theme["highlight"]))
 
     def show_menu(self, gesture, count, x, y):
         point = Gdk.Rectangle()
@@ -295,6 +520,138 @@ class SavedFolders(Gtk.MenuButton):
         self.refresh()
 
 
+class ThemePicker(Gtk.MenuButton):
+    def __init__(self, window):
+        super().__init__(icon_name="color-select-symbolic", valign=Gtk.Align.START,
+                         tooltip_text="Colors & themes")
+        self.window = window
+        self._syncing = False
+        self.preset_buttons = {}
+        self.color_buttons = {}
+        self.add_css_class("tool")
+        popover = Gtk.Popover()
+        popover.add_css_class("folders")
+        self.set_popover(popover)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        content.set_size_request(270, -1)
+        popover.set_child(content)
+
+        heading = Gtk.Label(label="★ Focus Favorites", xalign=0)
+        heading.add_css_class("heading")
+        content.append(heading)
+
+        fav_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        for theme_id in FOCUS_FAVORITES:
+            preset = THEMES[theme_id]
+            row = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+            swatch = Gtk.DrawingArea(content_width=22, content_height=22, valign=Gtk.Align.CENTER)
+            swatch.set_draw_func(self._draw_swatch, (preset["background"], preset["accent"]))
+            row.append(swatch)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            title = Gtk.Label(label=preset["name"], xalign=0)
+            title.add_css_class("heading")
+            subtitle = Gtk.Label(label=preset["subtitle"], xalign=0)
+            subtitle.add_css_class("caption")
+            text.append(title)
+            text.append(subtitle)
+            row.append(text)
+            btn = Gtk.Button(child=row, focus_on_click=False)
+            btn.add_css_class("flat")
+            btn.add_css_class("theme-preset")
+            btn.connect("clicked", lambda _, tid=theme_id: self.pick_preset(tid))
+            self.preset_buttons[theme_id] = btn
+            fav_box.append(btn)
+        content.append(fav_box)
+
+        content.append(Gtk.Separator())
+        more_heading = Gtk.Label(label="More themes", xalign=0)
+        more_heading.add_css_class("caption")
+        content.append(more_heading)
+
+        grid = Gtk.Grid(column_homogeneous=True, column_spacing=6, row_spacing=6)
+        others = [(tid, p) for tid, p in THEMES.items() if tid not in FOCUS_FAVORITES]
+        for index, (theme_id, preset) in enumerate(others):
+            row = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+            swatch = Gtk.DrawingArea(content_width=18, content_height=18, valign=Gtk.Align.CENTER)
+            swatch.set_draw_func(self._draw_swatch, (preset["background"], preset["accent"]))
+            row.append(swatch)
+            row.append(Gtk.Label(label=preset["name"], xalign=0, hexpand=True))
+            btn = Gtk.Button(child=row, focus_on_click=False)
+            btn.add_css_class("flat")
+            btn.add_css_class("theme-preset")
+            btn.connect("clicked", lambda _, tid=theme_id: self.pick_preset(tid))
+            self.preset_buttons[theme_id] = btn
+            grid.attach(btn, index % 2, index // 2, 1, 1)
+        content.append(grid)
+
+        content.append(Gtk.Separator())
+        custom_heading = Gtk.Label(label="Custom", xalign=0)
+        custom_heading.add_css_class("caption")
+        content.append(custom_heading)
+
+        for key, label_text in (("background", "Background"), ("foreground", "Text"), ("accent", "Accent")):
+            row = Gtk.Box(spacing=8)
+            row.append(Gtk.Label(label=label_text, xalign=0, hexpand=True))
+            picker = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False))
+            picker.connect("notify::rgba", lambda btn, _, k=key: self.pick_custom(k, btn))
+            self.color_buttons[key] = picker
+            row.append(picker)
+            content.append(row)
+
+        self.reset_button = Gtk.Button(label="Reset custom colors")
+        self.reset_button.connect("clicked", lambda _: self.reset_custom())
+        content.append(self.reset_button)
+        popover.connect("show", self.refresh)
+
+    @staticmethod
+    def _draw_swatch(area, cr, width, height, colors):
+        bg_hex, accent_hex = colors
+        r, g, b = (c / 255 for c in hex_to_rgb(bg_hex))
+        cr.arc(width / 2, height / 2, min(width, height) / 2 - 1, 0, 6.2831853)
+        cr.set_source_rgb(r, g, b)
+        cr.fill()
+        ar, ag, ab = (c / 255 for c in hex_to_rgb(accent_hex))
+        cr.arc(width / 2, height / 2, min(width, height) / 2 - 1, -0.785, 2.356)
+        cr.set_source_rgb(ar, ag, ab)
+        cr.fill()
+        cr.arc(width / 2, height / 2, min(width, height) / 2 - 1, 0, 6.2831853)
+        cr.set_source_rgba(1, 1, 1, 0.25)
+        cr.set_line_width(1)
+        cr.stroke()
+
+    def refresh(self, *_):
+        app = self.window.get_application()
+        theme = app.active_theme()
+        self._syncing = True
+        try:
+            for theme_id, btn in self.preset_buttons.items():
+                if theme_id == app.theme_id:
+                    btn.add_css_class("selected")
+                else:
+                    btn.remove_css_class("selected")
+            for key, picker in self.color_buttons.items():
+                picker.set_rgba(color(theme[key]))
+            self.reset_button.set_sensitive(bool(app.custom_colors))
+        finally:
+            self._syncing = False
+
+    def pick_preset(self, theme_id):
+        self.window.get_application().apply_theme(theme_id=theme_id, custom={})
+        self.refresh()
+
+    def pick_custom(self, key, picker):
+        if self._syncing:
+            return
+        app = self.window.get_application()
+        custom = {**app.custom_colors, key: rgba_to_hex(picker.get_rgba())}
+        app.apply_theme(custom=custom)
+        self.reset_button.set_sensitive(True)
+
+    def reset_custom(self):
+        self.window.get_application().apply_theme(custom={})
+        self.refresh()
+
+
 class TerminalWindow(Adw.ApplicationWindow):
     def __init__(self, app, directory):
         super().__init__(application=app, title="Slate Terminal", icon_name=APP_ID,
@@ -336,6 +693,8 @@ class TerminalWindow(Adw.ApplicationWindow):
         header.append(button("view-grid-symbolic", "All tabs (Ctrl+Shift+L)", self.toggle_overview))
         header.append(button("zoom-out-symbolic", "Zoom out (Ctrl+-)", lambda: self.zoom(-0.1)))
         header.append(button("zoom-in-symbolic", "Zoom in (Ctrl++)", lambda: self.zoom(0.1)))
+        self.theme_picker = ThemePicker(self)
+        header.append(self.theme_picker)
         header.append(button("edit-find-symbolic", "Find (Ctrl+Shift+F)", self.toggle_find))
         control = bar.get_next_sibling()
         while control:
@@ -619,6 +978,9 @@ class Slate(Adw.Application):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.folders = []
         self.folder_read_error = None
+        self.theme_id = "slate"
+        self.custom_colors = {}
+        self.theme_provider = None
         try:
             paths = json.loads(FOLDERS_FILE.read_text())
             if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
@@ -628,15 +990,63 @@ class Slate(Adw.Application):
             pass
         except (OSError, ValueError) as error:
             self.folder_read_error = str(error)
+        try:
+            saved = json.loads(THEME_FILE.read_text())
+            if isinstance(saved, dict):
+                if saved.get("theme") in THEMES:
+                    self.theme_id = saved["theme"]
+                custom = saved.get("custom")
+                if isinstance(custom, dict):
+                    self.custom_colors = {
+                        k: v for k, v in custom.items()
+                        if k in ("background", "foreground", "accent") and valid_hex(v)
+                    }
+        except (FileNotFoundError, OSError, ValueError):
+            pass
+
+    def active_theme(self):
+        return resolve_theme(self.theme_id, self.custom_colors)
+
+    def apply_theme(self, theme_id=None, custom=None, save=True):
+        if theme_id is not None and theme_id in THEMES:
+            self.theme_id = theme_id
+        if custom is not None:
+            self.custom_colors = {
+                k: v for k, v in custom.items()
+                if k in ("background", "foreground", "accent") and valid_hex(v)
+            }
+        theme = self.active_theme()
+        self.get_style_manager().set_color_scheme(
+            Adw.ColorScheme.FORCE_LIGHT if theme["light"] else Adw.ColorScheme.FORCE_DARK)
+        if self.theme_provider:
+            self.theme_provider.load_from_string(theme_css(theme))
+        for window in self.get_windows():
+            if isinstance(window, TerminalWindow):
+                for session in window.sessions():
+                    for pane in session.panes:
+                        pane.apply_theme(theme)
+        if save:
+            try:
+                THEME_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                payload = {"theme": self.theme_id, "custom": self.custom_colors}
+                data = json.dumps(payload, indent=2) + "\n"
+                GLib.file_set_contents_full(str(THEME_FILE), data.encode(),
+                                            GLib.FileSetContentsFlags.CONSISTENT, 0o600)
+            except (GLib.Error, OSError):
+                pass
 
     def do_startup(self):
         Adw.Application.do_startup(self)
         Gtk.Window.set_default_icon_name(APP_ID)
-        self.get_style_manager().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         css = Gtk.CssProvider()
         css.load_from_path(str(Path(__file__).with_name("slate.css")))
+        display = Gdk.Display.get_default()
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.theme_provider = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            display, self.theme_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.apply_theme(save=False)
 
     def do_command_line(self, command):
         arguments = command.get_arguments()

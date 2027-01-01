@@ -1,3 +1,92 @@
+const FOCUS_FAVORITES = ["mocha", "dracula", "solarized"];
+const THEMES = {
+  mocha: { name: "Catppuccin", subtitle: "Low-glare dark · #1e1e2e", background: "#1e1e2e", foreground: "#cdd6f4", accent: "#89b4fa" },
+  dracula: { name: "Dracula", subtitle: "Ergonomic charcoal · #282a36", background: "#282a36", foreground: "#f8f8f2", accent: "#bd93f9" },
+  solarized: { name: "Solarized Light", subtitle: "Daytime cream · #fdf6e3", background: "#fdf6e3", foreground: "#586e75", accent: "#268bd2" },
+  slate: { name: "Slate", background: "#151922", foreground: "#e5ebf7", accent: "#85e6ce" },
+  forest: { name: "Forest", background: "#121b17", foreground: "#e2efe8", accent: "#6ee7b7" },
+  nord: { name: "Nord", background: "#2e3440", foreground: "#eceff4", accent: "#88c0d0" },
+  ember: { name: "Ember", background: "#1b1512", foreground: "#f5ebe0", accent: "#f59e0b" },
+  rose: { name: "Rose Pine", background: "#191724", foreground: "#e0def4", accent: "#ebbcba" },
+};
+let themeState = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem("slate-theme") || "{}");
+    return { id: THEMES[saved.id] ? saved.id : "slate", custom: saved.custom || {} };
+  } catch { return { id: "slate", custom: {} }; }
+})();
+const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = rgb => "#" + rgb.map(c => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("");
+const blend = (a, b, t) => { const A = hexRgb(a), B = hexRgb(b); return rgbHex(A.map((v, i) => v + (B[i] - v) * t)); };
+const luma = h => { const [r, g, b] = hexRgb(h).map(c => c / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+function currentTheme() {
+  const base = THEMES[themeState.id] || THEMES.slate;
+  const bg = themeState.custom.background || base.background;
+  const fg = themeState.custom.foreground || base.foreground;
+  const accent = themeState.custom.accent || base.accent;
+  const light = luma(bg) > 0.5;
+  return {
+    background: bg, foreground: fg, accent, light,
+    bar: blend(bg, fg, light ? 0.06 : 0.07),
+    hover: blend(bg, fg, light ? 0.13 : 0.15),
+    border: blend(bg, fg, light ? 0.16 : 0.14),
+    muted: blend(fg, bg, 0.3),
+    accentFg: luma(accent) > 0.45 ? "#102a28" : "#ffffff",
+  };
+}
+function applyTheme(save = true) {
+  const t = currentTheme();
+  const root = document.documentElement;
+  root.style.colorScheme = t.light ? "light" : "dark";
+  root.style.setProperty("--base", t.background);
+  root.style.setProperty("--bar", t.bar);
+  root.style.setProperty("--hover", t.hover);
+  root.style.setProperty("--border", t.border);
+  root.style.setProperty("--text", t.foreground);
+  root.style.setProperty("--muted", t.muted);
+  root.style.setProperty("--mint", t.accent);
+  root.style.setProperty("--accent-fg", t.accentFg);
+  for (const tab of tabs.values()) {
+    tab.term.options.theme = { background: t.background, foreground: t.foreground, cursor: t.accent };
+  }
+  $("color-bg").value = t.background;
+  $("color-fg").value = t.foreground;
+  $("color-accent").value = t.accent;
+  $("reset-colors").disabled = !Object.keys(themeState.custom).length;
+  for (const btn of document.querySelectorAll(".theme-btn")) {
+    btn.classList.toggle("selected", btn.dataset.theme === themeState.id);
+  }
+  if (save) localStorage.setItem("slate-theme", JSON.stringify(themeState));
+}
+function buildThemeMenu() {
+  const makeBtn = (id, showSub) => {
+    const p = THEMES[id];
+    const btn = document.createElement("button");
+    btn.className = "theme-btn";
+    btn.dataset.theme = id;
+    const sw = document.createElement("span");
+    sw.className = "swatch";
+    sw.style.background = `linear-gradient(135deg, ${p.background} 50%, ${p.accent} 50%)`;
+    const label = document.createElement("span");
+    label.textContent = p.name;
+    if (showSub && p.subtitle) {
+      const sub = document.createElement("small");
+      sub.textContent = p.subtitle;
+      label.append(sub);
+    }
+    btn.append(sw, label);
+    btn.onclick = () => { themeState = { id, custom: {} }; applyTheme(); };
+    return btn;
+  };
+  for (const id of FOCUS_FAVORITES) $("focus-themes").append(makeBtn(id, true));
+  for (const id of Object.keys(THEMES)) {
+    if (!FOCUS_FAVORITES.includes(id)) $("more-themes").append(makeBtn(id, false));
+  }
+  $("color-bg").oninput = e => { themeState.custom.background = e.target.value; applyTheme(); };
+  $("color-fg").oninput = e => { themeState.custom.foreground = e.target.value; applyTheme(); };
+  $("color-accent").oninput = e => { themeState.custom.accent = e.target.value; applyTheme(); };
+  $("reset-colors").onclick = () => { themeState.custom = {}; applyTheme(); };
+}
 const tabs = new Map();
 let active;
 let size = 14;
@@ -49,8 +138,9 @@ async function create(folder, group) {
     const pane = document.createElement("div");
     pane.className = "pane";
     $("terminals").append(pane);
+    const t = currentTheme();
     const term = new Terminal({cursorBlink: true, fontSize: size, fontFamily: "monospace",
-      scrollback: 20000, theme: {background:"#151922", foreground:"#e5ebf7", cursor:"#85e6ce"}});
+      scrollback: 20000, theme: {background: t.background, foreground: t.foreground, cursor: t.accent}});
     const fit = new FitAddon.FitAddon();
     const search = new SearchAddon.SearchAddon();
     term.loadAddon(fit); term.loadAddon(search); term.open(pane);
@@ -168,4 +258,6 @@ window.addEventListener("keydown",e=>{
  else if(key==="-"){e.preventDefault();zoom(-1);}
  else if(key==="0"){e.preventDefault();zoom(0);}
 });
+buildThemeMenu();
+applyTheme(false);
 create();

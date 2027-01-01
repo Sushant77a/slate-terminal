@@ -20,8 +20,20 @@
     <div class="spacer"></div>
     <button id="smaller" class="icon" title="Zoom out" aria-label="Zoom out">−</button>
     <button id="larger" class="icon" title="Zoom in" aria-label="Zoom in">+</button>
+    <button id="colors" class="icon" title="Colors & themes" aria-label="Colors & themes" popovertarget="palette"><span class="palette-icon"></span></button>
     <button id="find" class="icon" title="Find" aria-label="Find"><span class="lens"></span></button>
   </header>
+  <section id="palette" popover>
+    <strong>★ Focus Favorites</strong>
+    <div id="focus-themes"></div>
+    <small class="section-label">More themes</small>
+    <div id="more-themes"></div>
+    <small class="section-label">Custom</small>
+    <label class="color-row"><span>Background</span><input type="color" id="color-bg"></label>
+    <label class="color-row"><span>Text</span><input type="color" id="color-fg"></label>
+    <label class="color-row"><span>Accent</span><input type="color" id="color-accent"></label>
+    <button id="reset-colors">Reset custom colors</button>
+  </section>
   <section id="bookmarks" popover>
     <strong>Saved folders</strong>
     <div id="saved"></div>
